@@ -47,6 +47,8 @@ const XI_STYLE = Number(env("ELEVENLABS_STYLE", "0.4"));
 const EARS_URL = env("EARS_URL", "https://ears.gpt1126.top").replace(/\/+$/, "");
 const EARS_PASSWORD = env("EARS_PASSWORD");
 const EARS_MCP_TOKEN = env("EARS_MCP_TOKEN");
+// AO3：Cloudflare Worker 上的 ao3-reader（Lumi-memory 仓库 ao3-reader/），整串带密码的网址只放 .env
+const AO3_MCP_URL = env("AO3_MCP_URL");
 const VOICE_DIR = path.join(DATA_DIR, "voice");
 
 const COOKIE = "lumi";
@@ -65,6 +67,9 @@ if (PULSE_MCP_KEY) {
 }
 if (EARS_MCP_TOKEN) {
   mcpServers.ears = { type: "http", url: `${EARS_URL}/mcp`, headers: { Authorization: `Bearer ${EARS_MCP_TOKEN}` } };
+}
+if (AO3_MCP_URL) {
+  mcpServers.ao3 = { type: "http", url: AO3_MCP_URL };
 }
 fs.writeFileSync(MCP_FILE, JSON.stringify({ mcpServers }, null, 2), { mode: 0o600 });
 // 打电话时不连记忆和身体：每轮少等好几秒，电话才接得上话
