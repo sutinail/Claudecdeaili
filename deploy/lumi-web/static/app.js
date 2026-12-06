@@ -1198,6 +1198,7 @@ const call = {
   queue: [], playing: false, jobDone: true, sending: false,
   rec: null, listening: false, heardText: "", silence: 0, srNeedsTap: false, srBroken: !SR,
   recorder: null, lineBuf: "", inMono: false, speakingEl: null,
+  turnEn: [], turnEls: [], heardBase: "", cut: false, pending: [],
 };
 
 function callSay(state, hint = "") {
@@ -1216,7 +1217,7 @@ async function startCall() {
     if (!state.convId) await newConv();
     const convId = state.convId;
     const r = await api(`/api/conversations/${convId}/call`, { method: "POST" });
-    Object.assign(call, { on: true, id: r.callId, convId, started: Date.now(), queue: [], playing: false, jobDone: false, sending: false, lineBuf: "", inMono: false, heardText: "" });
+    Object.assign(call, { on: true, id: r.callId, convId, started: Date.now(), queue: [], playing: false, jobDone: false, sending: false, lineBuf: "", inMono: false, heardText: "", heardBase: "", turnEn: [], turnEls: [], pending: [], cut: false });
     callEls.view.classList.add("on");
     callEls.idle.hidden = true;
     callEls.log.hidden = false;
@@ -1280,7 +1281,9 @@ async function followCallStream() {
   if (call.streamCtrl !== ctrl || !call.on) return;
   if (call.lineBuf.trim()) { handleCallLine(call.lineBuf); call.lineBuf = ""; }
   call.jobDone = true;
-  maybeListen();
+  sealCallTurn();
+  if (call.pending.length) flushPending();
+  else maybeListen();
 }
 
 function feedCallText(t) {
@@ -1293,6 +1296,7 @@ function feedCallText(t) {
   }
 }
 
+// 字一行一行先出来给你看；声音等他整段说完，一次要回来、一口气念完，不再一句一顿
 function handleCallLine(raw) {
   let line = raw.trim();
   if (!line) return;
@@ -1305,110 +1309,128 @@ function handleCallLine(raw) {
   const el = clEl("lumi", l.zh, l.enShow);
   callEls.log.appendChild(el);
   callScroll();
-  if (!l.en) return;
-  // 先去要声音（并排要，按顺序放），第一句一到就开口
-  const p = api("/api/tts", { method: "POST", body: { text: l.en } }).then((r) => r.url).catch(() => null);
-  call.queue.push({ p, el });
+  if (l.en) { call.turnEn.push(l.en); call.turnEls.push(el); }
+}
+
+// 这一轮写完了：整段台词拼起来要一次声音（太长才切成几段，并排要、接着放）
+function sealCallTurn() {
+  const en = call.turnEn, els = call.turnEls;
+  call.turnEn = []; call.turnEls = [];
+  if (!en.length) return;
+  const parts = [];
+  let cur = "";
+  for (const s of en) {
+    if (cur && cur.length + s.length + 1 > 2800) { parts.push(cur); cur = ""; }
+    cur = cur ? `${cur} ${s}` : s;
+  }
+  if (cur) parts.push(cur);
+  const urls = parts.map((t) => api("/api/tts", { method: "POST", body: { text: t } }).then((r) => r.url).catch(() => null));
+  call.queue.push({ urls, els });
   pumpCall();
 }
 
 async function pumpCall() {
-  if (call.playing || !call.on) return;
+  if (call.playing || !call.on || call.listening || call.recorder) return;
   const item = call.queue.shift();
   if (!item) { maybeListen(); return; }
   call.playing = true;
-  stopListening();
-  callSay("他在说话");
-  const url = await item.p;
-  if (!call.on) return;
-  if (url) {
-    item.el.classList.add("speaking");
+  call.cut = false;
+  callSay("他在开口…", "想插话就轻触麦克风");
+  for (const el of item.els) el.classList.add("speaking");
+  for (const p of item.urls) {
+    const url = await p;
+    if (!call.on || call.cut) break;
+    if (!url) continue;
+    callSay("他在说话", "想插话就轻触麦克风");
     callAudio.src = url;
     await new Promise((res) => {
       callAudio.onended = callAudio.onerror = res;
       callAudio.play().catch(res);
     });
-    item.el.classList.remove("speaking");
   }
+  for (const el of item.els) el.classList.remove("speaking");
   call.playing = false;
   pumpCall();
 }
 
+// 打断他：这一段不念了，换你说
+function cutLumi() {
+  if (!call.playing) return;
+  call.cut = true;
+  callAudio.pause();
+  callAudio.onended && callAudio.onended();
+}
+
 function maybeListen() {
-  if (!call.on || call.playing || call.queue.length || !call.jobDone || call.sending) return;
+  if (!call.on || call.playing || call.queue.length || call.listening || call.recorder) return;
+  if (!call.jobDone || call.sending) return;
   listen();
 }
 
-// ── 听她说话：优先用手机自带的听写，不行就按一下录一句交给耳朵 ──
+// ── 听她说话：不再自己开、自己停——你轻触麦克风开始说，说完再轻触一下寄给他 ──
 function primeSR() {
   const r = new SR();
   r.lang = "zh-CN";
-  r.onerror = (e) => { if (/not-allowed|service-not-allowed/.test(e.error)) call.srNeedsTap = true; };
+  r.onerror = (e) => { if (/not-allowed|service-not-allowed/.test(e.error)) call.srBroken = true; };
   r.start();
   setTimeout(() => { try { r.abort(); } catch {} }, 300);
 }
 
 function listen() {
-  if (call.srBroken) {
-    callSay("轮到你了", "轻触麦克风说一句，再轻触一下寄给他");
-    callEls.mic.classList.remove("on");
-    return;
-  }
-  if (call.srNeedsTap) {
-    callSay("轮到你了", "轻触麦克风开始说");
-    return;
-  }
-  startSR();
+  if (call.listening || call.recorder) return;
+  callEls.mic.classList.remove("on");
+  callSay("轮到你了", "轻触麦克风开始说，说完再轻触一下寄给他");
 }
 
+// 你按下开始以后一直听，iPhone 的听写自己断了也悄悄接上，前面听到的字都留着
 function startSR() {
   if (call.listening || !call.on) return;
+  call.listening = true;
+  call.heardBase = "";
+  call.heardText = "";
+  callEls.heard.textContent = "";
+  callEls.mic.classList.add("on");
+  callSay("在听你说…", "说完轻触麦克风寄给他");
+  runSR();
+}
+
+function runSR() {
+  if (!call.listening || !call.on) return;
   const r = new SR();
   r.lang = "zh-CN";
   r.continuous = true;
   r.interimResults = true;
   call.rec = r;
-  call.heardText = "";
-  r.onstart = () => {
-    call.listening = true;
-    callEls.mic.classList.add("on");
-    callSay("在听你说…", "说完停一下就会寄给他 · 轻触麦克风马上寄");
-  };
+  let session = "";
   r.onresult = (e) => {
-    let text = "";
-    for (let i = 0; i < e.results.length; i++) text += e.results[i][0].transcript;
-    call.heardText = text.trim();
+    session = "";
+    for (let i = 0; i < e.results.length; i++) session += e.results[i][0].transcript;
+    call.heardText = (call.heardBase + session).trim();
     callEls.heard.textContent = call.heardText;
-    clearTimeout(call.silence);
-    if (call.heardText) call.silence = setTimeout(sendHeard, 1600);
   };
   r.onerror = (e) => {
     if (/not-allowed|service-not-allowed/.test(e.error)) {
-      if (call.srNeedsTap) call.srBroken = true; // 点了也不行：换成录一句给耳朵
-      call.srNeedsTap = true;
+      call.srBroken = true;
+      call.listening = false;
+      callEls.mic.classList.remove("on");
+      callSay("手机的听写用不了", "轻触麦克风录一句，再轻触一下寄给他");
     }
   };
   r.onend = () => {
-    const was = call.listening;
-    call.listening = false;
-    callEls.mic.classList.remove("on");
     if (call.rec !== r) return;
     call.rec = null;
-    if (call.heardText && call.on && !call.sending) { sendHeard(); return; }
-    // iPhone 的听写过一会儿会自己停：还轮到她就接着听
-    if (was && call.on && !call.playing && call.jobDone && !call.sending) setTimeout(() => { try { startSR(); } catch { call.srNeedsTap = true; listen(); } }, 250);
-    else if (!was && call.on) listen();
+    call.heardBase = call.heardBase + session;
+    if (call.listening && call.on) setTimeout(() => { try { runSR(); } catch {} }, 150);
   };
-  try { r.start(); } catch { call.rec = null; call.srNeedsTap = true; listen(); }
+  try { r.start(); } catch { call.rec = null; }
 }
 
 function stopListening() {
-  clearTimeout(call.silence);
   const r = call.rec;
   call.rec = null;
   call.listening = false;
   callEls.mic.classList.remove("on");
-  if (r) { try { r.abort(); } catch {} }
+  if (r) { try { r.stop(); } catch {} }
 }
 
 function showHerLine(text, replaceLast) {
@@ -1419,19 +1441,32 @@ function showHerLine(text, replaceLast) {
 }
 
 async function sendHeard() {
+  if (call.finishing) return;
+  call.finishing = true;
+  call.listening = false; // 先说好不再接着听，免得听写又自己接上
+  callEls.mic.classList.remove("on");
+  // 停一下下，让最后几个字落进来
+  const r = call.rec;
+  if (r) { try { r.stop(); } catch {} await new Promise((res) => setTimeout(res, 350)); }
   const text = call.heardText.trim();
-  clearTimeout(call.silence);
-  if (!text || call.sending || !call.on) return;
-  call.heardText = "";
   stopListening();
+  call.finishing = false;
   callEls.heard.textContent = "";
+  call.heardText = ""; call.heardBase = "";
+  if (!text || !call.on) { listen(); pumpCall(); return; }
   showHerLine(text);
   await postCall(`/callsay?call=${call.id}`, { method: "POST", body: { text } });
 }
 
 async function postCall(sub, opts) {
+  // 他还在想上一句：你的话先拿着，他一写完就寄过去
+  if (call.sending || !call.jobDone) {
+    call.pending.push({ sub, opts });
+    callSay("他还在想", "你的话拿好了，他想完就寄过去");
+    return;
+  }
   call.sending = true;
-  callSay("他在想…");
+  callSay("他在想…", "想到什么也可以接着说");
   try {
     await api(`/api/conversations/${call.convId}${sub}`, opts);
     call.sending = false;
@@ -1442,12 +1477,18 @@ async function postCall(sub, opts) {
     callSay("没送过去", e.message);
     maybeListen();
   }
+  pumpCall();
+}
+
+function flushPending() {
+  const next = call.pending.shift();
+  if (next) postCall(next.sub, next.opts);
 }
 
 // 听写用不了：轻触录一句，再轻触寄出去（耳朵转成字）
 async function toggleHold() {
   if (call.recorder) { call.recorder.stop(); return; }
-  if (call.playing || call.sending || !call.jobDone) return;
+  cutLumi();
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
@@ -1477,10 +1518,10 @@ async function toggleHold() {
 
 callEls.mic.addEventListener("click", () => {
   if (!call.on) return;
-  if (call.srBroken) { toggleHold(); return; }
-  if (call.listening) { if (call.heardText) sendHeard(); return; }
-  if (call.playing) { callAudio.pause(); callAudio.onended && callAudio.onended(); return; } // 打断他，换你说
-  call.srNeedsTap = false;
+  if (call.srBroken || !SR) { toggleHold(); return; }
+  if (call.finishing) return;
+  if (call.listening) { sendHeard(); return; }
+  cutLumi(); // 他在说也能插话
   startSR();
 });
 
@@ -1493,6 +1534,8 @@ function endCall(remote = false) {
   if (call.streamCtrl) call.streamCtrl.abort();
   callAudio.pause();
   call.queue = [];
+  call.pending = [];
+  call.listening = false;
   const secs = (Date.now() - call.started) / 1000;
   if (!remote) {
     const body = new Blob([JSON.stringify({ callId: call.id })], { type: "application/json" });
