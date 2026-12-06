@@ -1,6 +1,6 @@
 // 只缓存页面外壳，接口一律走网络
-const CACHE = "lumi-shell-v29";
-const SHELL = ["/", "/style.css?v=25", "/app.js?v=26", "/mem.js?v=1", "/api.html", "/api.js?v=4", "/quill.png?v=1", "/manifest.webmanifest", "/icon-192.png", "/apple-touch-icon.png", "/bg/ange.jpg", "/fonts/pinyon-script-latin-400-normal.woff2", "/fonts/cormorant-garamond-latin-300-italic.woff2", "/fonts/cormorant-garamond-latin-400-normal.woff2"];
+const CACHE = "lumi-shell-v30";
+const SHELL = ["/", "/style.css?v=25", "/app.js?v=27", "/mem.js?v=1", "/api.html", "/api.js?v=4", "/quill.png?v=1", "/manifest.webmanifest", "/icon-192.png", "/apple-touch-icon.png", "/bg/ange.jpg", "/fonts/pinyon-script-latin-400-normal.woff2", "/fonts/cormorant-garamond-latin-300-italic.woff2", "/fonts/cormorant-garamond-latin-400-normal.woff2"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
