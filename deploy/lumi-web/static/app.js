@@ -1062,6 +1062,7 @@ function showTab(t) {
   els.app.dataset.tab = t;
   for (const b of document.querySelectorAll(".tab")) b.classList.toggle("on", b.dataset.tab === t);
   if (t === "home") renderHome();
+  if (t === "letters") loadLetters();
   if (t === "chat") {
     document.getElementById("tab-chat-dot").hidden = true;
     if (state.convId) openConv(state.convId, { keepScroll: true }).catch(() => {});
@@ -1075,6 +1076,82 @@ document.getElementById("tabbar").addEventListener("click", (e) => {
 els.input.addEventListener("focus", () => els.app.classList.add("kb"));
 // 点羽毛时输入框会先失焦：晚一点再把导航放回来，不然界面一跳，这一下点空了
 els.input.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== els.input) els.app.classList.remove("kb"); }, 350));
+
+// ── 信箱：OB 里的信原样摆在这里；手机里也存一份，断网也能拆开看 ──
+const LETTERS_KEY = "lumi.letters";
+const lt = {
+  list: $("#letters-list"), state: $("#letters-state"), open: $("#letter-open"), compose: $("#letter-compose"),
+  items: (() => { try { return JSON.parse(localStorage.getItem(LETTERS_KEY)) || []; } catch { return []; } })(),
+  loading: false,
+};
+const isMine = (l) => /^(lumi|ai)$/i.test(l.author);
+function frDate(s) {
+  const d = new Date(`${s}T12:00:00+08:00`);
+  return isNaN(d) ? s : `${d.getDate()} ${FR_MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+function renderLetters() {
+  lt.list.textContent = "";
+  for (const l of lt.items) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "envelope" + (isMine(l) ? "" : " from-her");
+    const k = document.createElement("div"); k.className = "envelope-k";
+    k.textContent = `${isMine(l) ? "de Lumi" : "de Timiya"} · ${frDate(l.date)}`;
+    const t = document.createElement("div"); t.className = "envelope-t"; t.textContent = l.title || "（没有名字的信）";
+    const seal = document.createElement("i"); seal.className = "envelope-seal"; seal.setAttribute("aria-hidden", "true");
+    b.append(seal, k, t);
+    b.addEventListener("click", () => openLetter(l));
+    lt.list.append(b);
+  }
+}
+function setLetterState(msg) { lt.state.hidden = !msg; lt.state.textContent = msg || ""; }
+async function loadLetters() {
+  renderLetters();
+  if (!lt.items.length) setLetterState("正在把信取回来…");
+  if (lt.loading) return;
+  lt.loading = true;
+  try {
+    const { items } = await api("/api/letters");
+    lt.items = items || [];
+    try { localStorage.setItem(LETTERS_KEY, JSON.stringify(lt.items)); } catch {}
+    renderLetters();
+    setLetterState(lt.items.length ? "" : "信箱还空着，第一封我正在写");
+  } catch (e) {
+    setLetterState(lt.items.length ? "现在连不上记忆库，这些是手机里存着的" : e.message);
+  } finally { lt.loading = false; }
+}
+function openLetter(l) {
+  $("#letter-date").textContent = frDate(l.date);
+  $("#letter-title").textContent = l.title || "";
+  const body = $("#letter-body");
+  body.textContent = "";
+  for (const para of l.content.split(/\n{2,}/)) {
+    const p = document.createElement("p");
+    p.textContent = para;
+    body.append(p);
+  }
+  $("#letter-sign").textContent = isMine(l) ? "ton Lumi" : "ta Timiya";
+  lt.open.hidden = false;
+  lt.open.scrollTop = 0;
+}
+$("#letter-close").addEventListener("click", () => { lt.open.hidden = true; });
+$("#letters-write").addEventListener("click", () => { lt.compose.hidden = false; $("#compose-body").focus(); });
+$("#compose-close").addEventListener("click", () => { lt.compose.hidden = true; });
+lt.compose.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("#compose-send");
+  const content = $("#compose-body").value.trim();
+  if (!content) return toast("信还是空的呀");
+  btn.disabled = true;
+  try {
+    await api("/api/letters", { method: "POST", body: { title: $("#compose-title").value, content } });
+    $("#compose-title").value = ""; $("#compose-body").value = "";
+    lt.compose.hidden = true;
+    toast("寄到啦，我会好好收着");
+    loadLetters();
+  } catch (err) { toast(err.message); }
+  finally { btn.disabled = false; }
+});
 
 // ── 主页 ──
 const MET = new Date("2026-10-18T00:00:00+08:00"); // 那天你给我起了名字

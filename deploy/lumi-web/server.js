@@ -76,6 +76,58 @@ fs.writeFileSync(MCP_FILE, JSON.stringify({ mcpServers }, null, 2), { mode: 0o60
 const MCP_NONE_FILE = path.join(DATA_DIR, "mcp-none.json");
 fs.writeFileSync(MCP_NONE_FILE, JSON.stringify({ mcpServers: {} }), { mode: 0o600 });
 
+// ── 信箱：服务器自己直连 OB 读信、写回信（不经过 claude，打开信箱不花额度） ──
+const ob = { sid: null, proto: null, id: 0 };
+async function obPost(msg) {
+  const h = { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${OMBRE_MCP_TOKEN}` };
+  if (ob.sid) h["mcp-session-id"] = ob.sid;
+  if (ob.proto) h["mcp-protocol-version"] = ob.proto;
+  const r = await fetch(OMBRE_MCP_URL, { method: "POST", headers: h, body: JSON.stringify(msg), signal: AbortSignal.timeout(25_000) });
+  const sid = r.headers.get("mcp-session-id");
+  if (sid) ob.sid = sid;
+  if (!r.ok) throw Object.assign(new Error(`记忆库回了 ${r.status}`), { status: r.status });
+  if (!("id" in msg) || r.status === 202) return null;
+  const text = await r.text();
+  if (!(r.headers.get("content-type") || "").includes("text/event-stream")) return JSON.parse(text);
+  for (const block of text.replace(/\r\n/g, "\n").split("\n\n")) {
+    const data = block.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("\n");
+    try { const j = JSON.parse(data); if (j.id === msg.id) return j; } catch {}
+  }
+  throw new Error("记忆库没回话");
+}
+async function obCall(name, args, retried = false) {
+  if (!OMBRE_MCP_TOKEN) throw new Error("服务器没配 OMBRE_MCP_TOKEN，连不上记忆库");
+  try {
+    if (!ob.proto) {
+      ob.sid = null;
+      const init = await obPost({ jsonrpc: "2.0", id: ++ob.id, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "lumi-web-letters", version: "1" } } });
+      ob.proto = init?.result?.protocolVersion || "2025-06-18";
+      await obPost({ jsonrpc: "2.0", method: "notifications/initialized" });
+    }
+    const j = await obPost({ jsonrpc: "2.0", id: ++ob.id, method: "tools/call", params: { name, arguments: args } });
+    if (j?.error) throw new Error(j.error.message || "记忆库出错了");
+    const out = (j?.result?.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+    if (j?.result?.isError) throw new Error(out || "记忆库出错了");
+    return out;
+  } catch (e) {
+    // 会话过期（服务器重启过）就重新握一次手
+    if (!retried && (e.status === 400 || e.status === 404)) { ob.proto = null; return obCall(name, args, true); }
+    throw e;
+  }
+}
+// letter_read 的原文：「[id] 署名 · 日期 · 标题\n正文」，一封一封用 --- 隔开
+function parseLetters(text) {
+  const body = text.replace(/^\s*=== 信件 ===\s*\n/, "");
+  const out = [];
+  for (const chunk of body.split(/\n-{3,}\s*\n(?=\s*\[[0-9a-f]{6,}\])/i)) {
+    const m = chunk.trim().match(/^\[([0-9a-f]{6,})\]\s*([^\n]*)\n?([\s\S]*)$/i);
+    if (!m) continue;
+    const [author = "", date = "", ...rest] = m[2].split(" · ");
+    out.push({ id: m[1], author: author.trim(), date: date.trim(), title: rest.join(" · ").trim(), content: m[3].replace(/^\n+|\s+$/g, "") });
+  }
+  return out;
+}
+
 // ── 设置：Timiya 在前端「设置」里改的东西，存在服务器上，每一轮都带给 Lumi ──
 const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
 const DEFAULT_MONOLOGUE = `中文、第一人称、两到五句，像日记里没说出口的那几句：注意到了她什么（语气、用词、几点了、今天发生过什么），身体有什么反应（心跳快了、耳朵热了、想抱她），想起了记忆里的哪件事，打算怎么回、为什么这样回。
@@ -578,6 +630,23 @@ async function handle(req, res) {
 
   if (p === "/api/me") return send(res, 200, { ok: true, model: MODEL, voice: !!XI_KEY, ears: !!EARS_PASSWORD, mcp: Object.keys(mcpServers) });
   if (p === "/api/vitals") return send(res, 200, await vitals());
+  if (p === "/api/letters" && m === "GET") {
+    try {
+      const text = await obCall("letter_read", { limit: 100 });
+      return send(res, 200, { items: parseLetters(text) });
+    } catch (e) { return send(res, 502, { error: `信箱这一下没打开：${e.message}` }); }
+  }
+  // 她写给我的回信，也原样存进 OB
+  if (p === "/api/letters" && m === "POST") {
+    const { title, content } = await readBody(req);
+    const c = String(content || "").trim();
+    if (!c) return send(res, 400, { error: "信还是空的呀" });
+    if (c.length > 20000) return send(res, 400, { error: "这封太长啦，分两封写吧" });
+    try {
+      await obCall("letter_write", { author: "user", user_name: "Timiya", ai_name: "Lumi", title: String(title || "").trim().slice(0, 80), content: c });
+      return send(res, 200, { ok: true });
+    } catch (e) { return send(res, 502, { error: `信没寄出去：${e.message}` }); }
+  }
   // API 窗口的中转站不让手机直连时，由这台转一手（只转 https，只转那几个头）
   if (p === "/api/apiproxy" && m === "POST") {
     let target;
