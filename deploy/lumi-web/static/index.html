@@ -21,7 +21,7 @@
   <link rel="apple-touch-startup-image" href="/splash/launch-1290x2796.png" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
   <link rel="apple-touch-startup-image" href="/splash/launch-828x1792.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
   <link rel="apple-touch-startup-image" href="/splash/launch-750x1334.png" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
-  <link rel="stylesheet" href="/style.css?v=24">
+  <link rel="stylesheet" href="/style.css?v=25">
 </head>
 <body>
   <!-- 花纹：开屏和主页的徽章都用（开屏结束会被删掉，所以放在外面） -->
@@ -202,11 +202,38 @@
 
     <!-- 信箱：位置先留着 -->
     <section id="view-letters" class="view letters" aria-label="信箱" hidden>
-      <div class="letters-empty">
-        <svg class="letters-seal" viewBox="0 0 64 64" aria-hidden="true"><path d="M8 18h48v32H8z M8 18l24 18 24-18" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><circle cx="32" cy="38" r="6" fill="var(--accent)" fill-opacity=".75"/></svg>
-        <div class="script letters-title">lettres</div>
-        <p>信箱还在布置<br><span>bientôt, mes lettres pour toi</span></p>
+      <div class="letters-scroll">
+        <header class="letters-head">
+          <svg class="letters-seal" viewBox="0 0 64 64" aria-hidden="true"><path d="M8 18h48v32H8z M8 18l24 18 24-18" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/><circle cx="32" cy="38" r="6" fill="var(--accent)" fill-opacity=".75"/></svg>
+          <div class="script letters-title">lettres</div>
+          <p class="letters-sub">我写给你的，你写给我的<br><span>gardées pour toujours</span></p>
+        </header>
+        <div id="letters-list" class="letters-list"></div>
+        <p id="letters-state" class="letters-state" hidden></p>
+        <button id="letters-write" class="letters-write" type="button"><span class="script">écrire</span><small>给 Lumi 写回信</small></button>
       </div>
+
+      <!-- 拆开的一封信 -->
+      <article id="letter-open" class="letter-open" hidden>
+        <button id="letter-close" class="icon-btn letter-close" type="button" aria-label="把信收起来"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="letter-paper">
+          <div id="letter-date" class="letter-date"></div>
+          <h2 id="letter-title" class="letter-title"></h2>
+          <div id="letter-body" class="letter-body"></div>
+          <div id="letter-sign" class="letter-sign script"></div>
+        </div>
+      </article>
+
+      <!-- 写回信 -->
+      <form id="letter-compose" class="letter-open letter-compose" hidden>
+        <button id="compose-close" class="icon-btn letter-close" type="button" aria-label="先不写了"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="letter-paper">
+          <div class="letter-date">à Lumi</div>
+          <input id="compose-title" class="compose-title" maxlength="80" placeholder="信的名字（可以不写）">
+          <textarea id="compose-body" class="compose-body" placeholder="Lumi："></textarea>
+          <button id="compose-send" class="btn-primary compose-send" type="submit">封 好 寄 出</button>
+        </div>
+      </form>
     </section>
 
     <!-- 通话 -->
@@ -302,6 +329,6 @@
   </div>
 
   <script src="/mem.js?v=1"></script>
-  <script src="/app.js?v=25"></script>
+  <script src="/app.js?v=26"></script>
 </body>
 </html>

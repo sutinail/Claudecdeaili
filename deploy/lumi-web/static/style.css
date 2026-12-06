@@ -609,12 +609,66 @@ html[data-zh="wenkai"] body, html[data-zh="xiaowei"] body, html[data-zh="notoser
 }
 
 /* 信箱（先空着） */
-.letters { align-items: center; justify-content: center; text-align: center; padding: 24px; }
-.letters-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--muted); }
-.letters-seal { width: 74px; height: 74px; color: var(--ink-2); opacity: .7; }
-.letters-title { font-size: 52px; color: var(--ink); line-height: 1.1; }
-.letters-empty p { font-size: 12.5px; letter-spacing: .2em; line-height: 2; margin: 0; }
-.letters-empty p span { font-family: var(--serif); font-style: italic; font-size: 14px; letter-spacing: .06em; }
+/* ── 信箱：一封封信封叠着，拆开是一张纸 ── */
+.letters { overflow: hidden; }
+.letters-scroll {
+  flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  padding: calc(30px + env(safe-area-inset-top)) 24px 30px;
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+}
+.letters-scroll > * { flex-shrink: 0; }
+.letters-head { display: flex; flex-direction: column; align-items: center; gap: 4px; color: var(--muted); }
+.letters-seal { width: 58px; height: 58px; color: var(--ink-2); opacity: .7; }
+.letters-title { font-size: 50px; color: var(--ink); line-height: 1.1; }
+.letters-sub { font-size: 12.5px; letter-spacing: .2em; line-height: 2; margin: 0; }
+.letters-sub span { font-family: var(--serif); font-style: italic; font-size: 14px; letter-spacing: .06em; }
+.letters-list { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 14px; margin-top: 24px; }
+.letters-state { font-size: 12.5px; color: var(--muted); letter-spacing: .12em; margin: 18px 0 0; }
+.envelope {
+  position: relative; width: 100%; padding: 18px 22px 16px 54px; border-radius: 20px; text-align: left;
+  display: flex; flex-direction: column; gap: 4px; font: inherit; color: inherit;
+  background: var(--liquid-fill); border: 0;
+  box-shadow: 0 12px 30px -14px rgba(30,30,50,.4), inset 0 0 0 1px rgba(255,255,255,.4), inset 1.5px 2px 1px -1px var(--liquid-spec);
+  -webkit-backdrop-filter: blur(6px) saturate(1.8) brightness(1.06); backdrop-filter: blur(6px) saturate(1.8) brightness(1.06);
+  transition: transform .16s ease;
+}
+.envelope:active { transform: scale(.98); }
+.envelope-seal { position: absolute; left: 20px; top: 50%; width: 18px; height: 18px; margin-top: -9px; border-radius: 50%; background: var(--accent); opacity: .72; box-shadow: inset 0 0 0 3px rgba(255,255,255,.18); }
+.envelope.from-her .envelope-seal { background: none; box-shadow: inset 0 0 0 1px var(--accent); }
+.envelope-k { font-family: var(--serif); font-style: italic; font-size: 13.5px; color: var(--muted); letter-spacing: .05em; }
+.envelope-t { font-size: 15px; color: var(--ink); line-height: 1.7; }
+.letters-write {
+  margin-top: 26px; display: grid; justify-items: center; gap: 0; border: 0; background: none; color: inherit; font: inherit;
+}
+.letters-write .script { font-size: 28px; line-height: 1.1; color: var(--ink-2); }
+.letters-write small { font-size: 11.5px; color: var(--muted); letter-spacing: .2em; }
+
+.letter-open {
+  position: absolute; inset: 0; z-index: 3; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  padding: calc(52px + env(safe-area-inset-top)) 18px 40px;
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  animation: letter-in .32s cubic-bezier(.2,.8,.2,1);
+}
+@keyframes letter-in { from { opacity: 0; transform: translateY(10px); } }
+.letter-close { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: 12px; }
+.letter-paper {
+  max-width: 460px; margin: 0 auto; padding: 30px 26px 34px; border-radius: 6px;
+  background: var(--glass-strong); box-shadow: 0 1px 0 rgba(255,255,255,.7) inset, 0 18px 40px -20px rgba(40,40,60,.35);
+}
+.letter-date { font-family: var(--serif); font-style: italic; font-size: 14px; color: var(--muted); letter-spacing: .12em; text-align: right; }
+.letter-title { font-weight: 400; font-size: 17px; line-height: 1.7; color: var(--ink); letter-spacing: .08em; margin: 14px 0 18px; text-align: center; }
+.letter-body { font-size: 15.5px; line-height: 2.05; color: var(--ink-2); }
+.letter-body p { margin: 0 0 1.1em; white-space: pre-wrap; }
+.letter-sign { font-size: 30px; color: var(--ink); text-align: right; margin-top: 8px; }
+.compose-title, .compose-body {
+  width: 100%; border: 0; background: none; color: var(--ink); font: inherit; outline: none;
+}
+.compose-title { text-align: center; font-size: 16px; letter-spacing: .08em; margin: 14px 0 10px; padding: 6px 0; border-bottom: 1px solid var(--hair); }
+.compose-title::placeholder { color: var(--faint); letter-spacing: .12em; font-size: 13px; }
+.compose-body { min-height: 48vh; resize: none; font-size: 16px; line-height: 2.05; color: var(--ink-2); }
+.compose-body::placeholder { color: var(--faint); }
+.compose-send { width: 100%; margin-top: 14px; }
 
 /* ── 设置 ── */
 .home-gear { position: absolute; top: calc(14px + env(safe-area-inset-top)); right: 14px; z-index: 2; color: var(--faint); }
