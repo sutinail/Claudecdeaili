@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon-192.png?v=2" type="image/png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
-  <link rel="stylesheet" href="/style.css?v=24">
+  <link rel="stylesheet" href="/style.css?v=26">
 </head>
 <body>
   <div id="app" class="app api-app">
@@ -55,9 +55,10 @@
         <div class="settings-head"><span class="script">la clé</span><button id="api-close" class="btn-link small" type="button">关闭</button></div>
         <section class="settings-sec">
           <div class="settings-k">route <span>线路</span></div>
-          <div class="api-seg" role="radiogroup">
+          <div class="api-seg api-seg-3" role="radiogroup">
             <label><input type="radio" name="route" value="official"><span>官方 API</span></label>
             <label><input type="radio" name="route" value="relay"><span>中转站</span></label>
+            <label><input type="radio" name="route" value="open"><span>通用接口</span></label>
           </div>
         </section>
         <section class="settings-sec" data-route="official">
@@ -80,6 +81,26 @@
           <label class="settings-switch"><input id="relay-via" type="checkbox"><i></i><span>经首尔服务器转发</span></label>
           <p class="settings-note">中转站不让手机直连（报「连不上中转站」）时打开。打开以后要首尔服务器在线才能用。</p>
         </section>
+        <section class="settings-sec" data-route="open" hidden>
+          <div class="settings-k">fournisseur <span>哪一家</span></div>
+          <p class="settings-note">不一定要用 Claude：DeepSeek、GPT、Gemini、Kimi……只要那一家（或者中转站）写着「兼容 OpenAI 格式」就能接。每一家的 key 和模型分开记住，换来换去不用重填。</p>
+          <select id="open-preset" class="api-input" aria-label="选哪一家">
+            <option value="">自己填地址（中转站选这个）</option>
+            <option value="https://api.deepseek.com">DeepSeek</option>
+            <option value="https://api.siliconflow.cn/v1">硅基流动</option>
+            <option value="https://api.moonshot.cn/v1">Kimi</option>
+            <option value="https://openrouter.ai/api/v1">OpenRouter</option>
+          </select>
+          <input id="open-base" class="api-input" type="url" autocomplete="off" spellcheck="false" aria-label="接口地址" placeholder="https://接口地址/v1">
+          <input id="open-key" class="api-input" type="password" autocomplete="off" spellcheck="false" aria-label="API key" placeholder="这一家给的 key（sk-…）">
+          <p class="settings-note">key 只存在这台手机上，<b>不要</b>发到聊天里。</p>
+          <div class="settings-k">modèle <span>模型</span></div>
+          <input id="open-model" class="api-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="模型名" placeholder="模型名，或者点下面拉取">
+          <select id="open-models" class="api-input" aria-label="从列表里选模型" hidden></select>
+          <div class="settings-row"><button id="open-fetch" class="btn-link small" type="button">拉取模型列表</button></div>
+          <label class="settings-switch"><input id="open-via" type="checkbox"><i></i><span>经首尔服务器转发</span></label>
+          <p class="settings-note">很多家不让手机网页直接连，所以默认打开。首尔服务器连不上的时候，可以关掉试试直连。</p>
+        </section>
         <section class="settings-sec">
           <div class="settings-k">mémoire <span>人设和记忆</span></div>
           <p id="api-sync-note" class="settings-note"></p>
@@ -90,6 +111,6 @@
     </div>
   </div>
   <script src="/mem.js?v=1"></script>
-  <script src="/api.js?v=4"></script>
+  <script src="/api.js?v=5"></script>
 </body>
 </html>

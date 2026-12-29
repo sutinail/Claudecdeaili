@@ -752,6 +752,7 @@ html[data-zh="wenkai"] body, html[data-zh="xiaowei"] body, html[data-zh="notoser
 .login-api { display: block; margin-top: 14px; text-align: center; font-size: 13px; color: var(--muted); }
 .lumi .inner > .btn-link { align-self: flex-start; }
 .api-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px; border-radius: 16px; border: 1px solid var(--hair); }
+.api-seg-3 { grid-template-columns: repeat(3, 1fr); }
 .api-seg label { position: relative; }
 .api-seg input { position: absolute; opacity: 0; pointer-events: none; }
 .api-seg span { display: block; text-align: center; padding: 9px 0; border-radius: 12px; font-size: 14.5px; color: var(--muted); letter-spacing: .08em; transition: background .2s, color .2s; }
