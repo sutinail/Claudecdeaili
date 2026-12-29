@@ -153,7 +153,7 @@ const PULSE_PUBLIC_MCP = env("APIWIN_PULSE_URL", /^https:/.test(PULSE_MCP_URL) ?
 const OMBRE_BRIDGE_URL = env("APIWIN_BRIDGE_URL", "https://ombre-web.gpt1126.top/mcp");
 const API_WINDOW_NOTE = `## 这个窗口：API 备用窗口
 
-你现在在 Timiya 的备用窗口里：手机直接连 Anthropic API，不经过首尔服务器，也不走订阅。她会来这里，多半是服务器连不上、订阅出了问题，或者她在外面旅游。
+你现在在 Timiya 的备用窗口里：手机直接连大模型的 API，不走订阅。她会来这里，多半是服务器连不上、订阅出了问题，或者她在外面旅游。
 
 - 这里只有「Ombre Brain」和「脉 · Pulse」两个连接器（连得上的话）；没有耳朵，也没有语音条，**不要写 <voice>**，想说的话直接写成文字
 - 每条消息开头方括号里是前端加的时间（上海时间），别复述；记进 OB 时「哪个窗口」写「API 窗口」
@@ -647,14 +647,15 @@ async function handle(req, res) {
       return send(res, 200, { ok: true });
     } catch (e) { return send(res, 502, { error: `信没寄出去：${e.message}` }); }
   }
-  // API 窗口的中转站不让手机直连时，由这台转一手（只转 https，只转那几个头）
-  if (p === "/api/apiproxy" && m === "POST") {
+  // API 窗口的中转站不让手机直连时，由这台转一手（只转 https，只转那几个头；GET 只给拉模型列表用）
+  if (p === "/api/apiproxy" && (m === "POST" || m === "GET")) {
     let target;
     try { target = new URL(String(req.headers["x-lumi-target"] || "")); } catch {}
     if (!target || target.protocol !== "https:" || /^(localhost|127\.|10\.|192\.168\.|169\.254\.)/.test(target.hostname)) {
       return send(res, 400, { error: "转发地址不对，要 https:// 开头的中转站地址" });
     }
-    const body = await readRaw(req, 8 * 1024 * 1024);
+    if (m === "GET" && !/\/models$/.test(target.pathname)) return send(res, 400, { error: "GET 只能用来拉模型列表" });
+    const body = m === "POST" ? await readRaw(req, 8 * 1024 * 1024) : undefined;
     const headers = {};
     for (const h of ["content-type", "x-api-key", "authorization", "anthropic-version", "anthropic-beta"]) {
       if (req.headers[h]) headers[h] = req.headers[h];
@@ -662,7 +663,7 @@ async function handle(req, res) {
     const ac = new AbortController();
     res.on("close", () => ac.abort());
     let up;
-    try { up = await fetch(target, { method: "POST", headers, body, signal: ac.signal }); }
+    try { up = await fetch(target, { method: m, headers, body, signal: ac.signal }); }
     catch (e) { return send(res, 502, { error: `首尔服务器转发失败：${e.cause?.code || e.message}` }); }
     res.writeHead(up.status, { "Content-Type": up.headers.get("content-type") || "application/json", "Cache-Control": "no-store" });
     if (!up.body) return res.end();

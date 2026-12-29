@@ -1,5 +1,5 @@
 "use strict";
-// API 窗口：手机直接连 Anthropic API，不经过首尔服务器，也不走订阅。
+// API 窗口：手机直接连 API（Anthropic 官方 / Claude 中转站 / OpenAI 格式的通用接口），不走订阅。
 // 人设和记忆连接信息平时从服务器同步一份存在手机里；聊天记录也只存在手机里。
 
 const $ = (s) => document.querySelector(s);
@@ -7,7 +7,8 @@ const API_URL = "https://api.anthropic.com/v1/messages";
 const BETAS = ["mcp-client-2025-11-20", "server-side-fallback-2026-07-01"];
 const HISTORY_LIMIT = 80;
 const K = { key: "lumi.api.key", model: "lumi.api.model", cfg: "lumi.api.config", conv: "lumi.api.conv", old: "lumi.api.old",
-  route: "lumi.api.route", relayBase: "lumi.api.relay.base", relayKey: "lumi.api.relay.key", relayModel: "lumi.api.relay.model", relayVia: "lumi.api.relay.via" };
+  route: "lumi.api.route", relayBase: "lumi.api.relay.base", relayKey: "lumi.api.relay.key", relayModel: "lumi.api.relay.model", relayVia: "lumi.api.relay.via",
+  openBase: "lumi.api.open.base", openKey: "lumi.api.open.key", openModel: "lumi.api.open.model", openVia: "lumi.api.open.via", openSaved: "lumi.api.open.saved" };
 
 const store = {
   get(k, d = null) { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } },
@@ -20,14 +21,17 @@ const els = {
   send: $("#send"), stop: $("#stop"), progress: $("#progress"), status: $("#api-status"),
   sheet: $("#api-settings"), form: $("#api-form"), key: $("#api-key"), model: $("#api-model"), syncNote: $("#api-sync-note"),
   relayBase: $("#relay-base"), relayKey: $("#relay-key"), relayModel: $("#relay-model"), relayVia: $("#relay-via"),
+  openPreset: $("#open-preset"), openBase: $("#open-base"), openKey: $("#open-key"), openModel: $("#open-model"), openModels: $("#open-models"), openFetch: $("#open-fetch"), openVia: $("#open-via"),
 };
 
-// 两条线路：官方 API（要海外的卡）/ 中转站（国内能付钱，地址和 key 是中转站给的）
+// 三条线路：官方 API（要海外的卡）/ 中转站（Claude 格式）/ 通用接口（OpenAI 格式，什么模型都行）
 const isRelay = () => store.get(K.route) === "relay";
-const activeKey = () => (isRelay() ? store.get(K.relayKey) : store.get(K.key));
-const activeModel = () => (isRelay() ? store.get(K.relayModel) || "claude-opus-5-5" : store.get(K.model, "claude-opus-5-5"));
+const isOpen = () => store.get(K.route) === "open";
+const openVia = () => store.get(K.openVia, "1") === "1";
+const activeKey = () => (isOpen() ? store.get(K.openKey) : isRelay() ? store.get(K.relayKey) : store.get(K.key));
+const activeModel = () => (isOpen() ? store.get(K.openModel) || "" : isRelay() ? store.get(K.relayModel) || "claude-opus-5-5" : store.get(K.model, "claude-opus-5-5"));
 // 这条线路试出来用不了的功能，记下来，下一条就不再先撞一次 400
-const dropKey = () => "lumi.api.drop." + (isRelay() ? "relay" : "official");
+const dropKey = () => "lumi.api.drop." + (isOpen() ? "open" : isRelay() ? "relay" : "official");
 const dropped = () => store.json(dropKey(), []);
 const markDropped = (f) => { const d = dropped(); if (!d.includes(f)) { d.push(f); store.set(dropKey(), JSON.stringify(d)); } };
 function relayUrl() {
@@ -56,10 +60,12 @@ const inline = (s) => esc(s)
   .replace(/\n/g, "<br>");
 const paragraphs = (t) => t.replace(/^\s*#{1,6}\s+/gm, "").replace(/^\s*(-{3,}|\*{3,})\s*$/gm, "")
   .split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).map((p) => `<p>${inline(p)}</p>`).join("");
+// 有的模型把思考过程用 <think> 直接写在正文里，不给她看
+const stripThink = (t) => t.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "");
 const MONO_RE = /[<＜]\s*monologue\s*[>＞]([\s\S]*?)(?:[<＜]\s*\/\s*monologue\s*[>＞]|$)/gi;
 function splitMonologue(text) {
   const thoughts = [];
-  let rest = text.replace(MONO_RE, (_, t) => { if (t.trim()) thoughts.push(t.trim()); return ""; });
+  let rest = stripThink(text).replace(MONO_RE, (_, t) => { if (t.trim()) thoughts.push(t.trim()); return ""; });
   rest = rest.replace(/[<＜]\s*\/?\s*m?o?n?o?l?o?g?u?e?\s*$/i, "").replace(/<\/?voice>/gi, "");
   return { mono: thoughts.join("\n\n"), rest: rest.replace(/^\s+/, "").replace(/\n{3,}/g, "\n\n") };
 }
@@ -148,7 +154,7 @@ function fillLumi(row, m, streaming) {
   }
   const foot = document.createElement("div");
   foot.className = "foot";
-  foot.innerHTML = `<span>${isRelay() ? "relais" : "API"}${m.note ? ` · ${esc(m.note)}` : ""}</span>` + (streaming ? `<span class="live">在说话</span>` : "");
+  foot.innerHTML = `<span>${m.via ? esc(m.via) : isRelay() ? "relais" : "API"}${m.note ? ` · ${esc(m.note)}` : ""}</span>` + (streaming ? `<span class="live">在说话</span>` : "");
   inner.appendChild(foot);
 }
 
@@ -165,6 +171,9 @@ function render() {
   toBottom();
 }
 function save() {
+  if (store.set(K.conv, JSON.stringify(conv))) return;
+  // 存不下了：先丢模型的思考过程，再丢最早的话
+  for (const m of conv) delete m.reasoning;
   while (!store.set(K.conv, JSON.stringify(conv)) && conv.length > 2) conv.splice(0, 2);
 }
 
@@ -173,7 +182,7 @@ const cfg = () => store.json(K.cfg, null);
 function paintStatus() {
   const c = cfg();
   const names = { ombre: "记忆", pulse: "身体" };
-  const parts = [isRelay() ? "中转站" : "官方 API"];
+  const parts = [isOpen() ? activeModel().split("/").pop() || "通用接口" : isRelay() ? "中转站" : "官方 API"];
   if (!activeKey()) parts.push(isRelay() ? "还没填中转站" : "还没填 key");
   else if (!c) parts.push("还没同步人设");
   else if (c.bridge && window.LumiMem) {
@@ -181,7 +190,7 @@ function paintStatus() {
     parts.push(on === true ? "记忆在线" : on === false ? (ms.at ? "记忆用手机副本" : "记忆连不上") : "记忆");
     if (ms.queued) parts.push(`${ms.queued} 条等补写`);
   }
-  else if (isRelay() || dropped().includes("mcp")) parts.push("这条线路连不上记忆");
+  else if (isOpen() || isRelay() || dropped().includes("mcp")) parts.push("这条线路连不上记忆");
   else parts.push((c.mcp || []).map((s) => names[s.name] || s.name).join(" · ") || "没接记忆");
   els.status.textContent = parts.join(" · ");
   const ms = window.LumiMem?.status();
@@ -221,17 +230,31 @@ function buildMessages() {
       const last = out[out.length - 1];
       if (last?.role === "user") last.content += `\n\n${text}`;
       else out.push({ role: "user", content: text });
-    } else if (m.text?.trim() && out.length) {
-      if (out[out.length - 1].role === "assistant") out[out.length - 1].content += `\n\n${m.text}`;
-      else out.push({ role: "assistant", content: m.text });
+    } else if (m.text && stripThink(m.text).trim() && out.length) {
+      const text = stripThink(m.text).trim();
+      if (out[out.length - 1].role === "assistant") out[out.length - 1].content += `\n\n${text}`;
+      // 思考过程只还给当时想它的那个模型
+      else out.push({ role: "assistant", content: text, ...(isOpen() && m.reasoning && m.model === activeModel() ? { reasoning: m.reasoning } : {}) });
     }
   }
   while (out.length && out[0].role !== "user") out.shift();
   return out;
 }
 
+const errMsg = (j) => String(j?.error?.message || (typeof j?.error === "string" ? j.error : "") || j?.message || "");
 function errText(status, j) {
-  const msg = j?.error?.message || (typeof j?.error === "string" ? j.error : "");
+  const msg = errMsg(j);
+  if (isOpen()) {
+    if (/要先登录/.test(msg)) return "要先在主页面登录一次，首尔服务器才肯帮忙转发";
+    if (/转发/.test(msg)) return msg;
+    if (status === 401) return "key 不对，去设置里重新粘贴一下";
+    if (status === 402 || /insufficient|balance|quota|billing|credit|余额|欠费/i.test(msg)) return "这一家的余额或额度不够了：" + (msg || status);
+    if (/model|模型/i.test(msg) && /not|exist|found|invalid|不存在|无效/i.test(msg)) return `这一家没有「${activeModel()}」这个模型，去设置里点「拉取模型列表」重新选（${msg}）`;
+    if (status === 404) return "接口地址好像不对，去设置里看看（一般是 https://…/v1）";
+    if (status === 429) return "太快啦，或者额度用完了，等一下再试";
+    if (status >= 500) return `那一家现在不太稳（${status}），过一会儿再试${msg ? "：" + msg : ""}`;
+    return `出错了 (${status})${msg ? "：" + msg : ""}`;
+  }
   if (status === 401) return isRelay() ? "中转站说 key 不对，去设置里重新粘贴一下" : "API key 不对，去设置里重新粘贴一下";
   if (status === 404 && isRelay()) return "中转站地址好像不对，去设置里看看（一般是 https://…/v1）";
   if (isRelay() && /model/i.test(msg) && /not|exist|found|support|invalid/i.test(msg)) return `中转站没有「${activeModel()}」这个模型，去设置里改成中转站给的模型名`;
@@ -321,10 +344,112 @@ async function callOnce(body, live, signal) {
   return { blocks: blocks.filter(Boolean), stop, stopDetails };
 }
 
+// ── 通用接口：OpenAI 格式（/chat/completions）。里面还是用 Claude 那套块，进出各翻译一次 ──
+function openUrl(base, leaf) {
+  let b = base.trim().replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
+  if (!/\/v\d+[a-z]*$|\/openai$|^https:\/\/api\.deepseek\.com$/.test(b)) b += "/v1";
+  return `${b}/${leaf}`;
+}
+function openFetch(url, key, via, opts = {}) {
+  const headers = { ...(opts.body ? { "content-type": "application/json" } : {}), authorization: `Bearer ${key}` };
+  if (via) return fetch("/api/apiproxy", { ...opts, headers: { ...headers, "x-lumi-target": url }, credentials: "same-origin" });
+  return fetch(url, { ...opts, headers });
+}
+function openMessages(body, rc) {
+  const out = [{ role: "system", content: body.system }];
+  // 思考过的模型（DeepSeek、Kimi）带工具时，要把之前想的原样还回去，不还就 400
+  const think = (m, text) => { if (rc !== "none" && (text || rc === "all")) m.reasoning_content = text || " "; return m; };
+  for (const m of body.messages) {
+    if (typeof m.content === "string") {
+      out.push(m.role === "assistant" ? think({ role: m.role, content: m.content }, m.reasoning) : { role: m.role, content: m.content });
+    } else if (m.role === "assistant") {
+      const of = (t) => m.content.filter((b) => b.type === t);
+      const calls = of("tool_use").map((b) => ({ id: b.id, type: "function", function: { name: b.name, arguments: JSON.stringify(b.input || {}) } }));
+      out.push(think({ role: "assistant", content: of("text").map((b) => b.text).join("") || (calls.length ? null : ""), ...(calls.length ? { tool_calls: calls } : {}) }, of("thinking").map((b) => b.thinking).join("")));
+    } else {
+      for (const b of m.content) if (b.type === "tool_result") out.push({ role: "tool", tool_call_id: b.tool_use_id, content: b.content });
+    }
+  }
+  return out;
+}
+async function callOpen(body, live, signal, rc) {
+  const via = openVia();
+  const payload = { model: body.model, stream: true, messages: openMessages(body, rc) };
+  if (body.tools?.length) payload.tools = body.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } }));
+  let r;
+  try { r = await openFetch(openUrl(store.get(K.openBase) || "", "chat/completions"), activeKey(), via, { method: "POST", body: JSON.stringify(payload), signal }); }
+  catch (e) {
+    if (e.name === "AbortError") throw e;
+    throw new Error(via ? "连不上首尔服务器，转发用不了：可以去设置里关掉「经首尔服务器转发」试试直连" : "连不上这个接口：多半是它不让手机直接连。去设置里打开「经首尔服务器转发」试试");
+  }
+  if (!r.ok) {
+    const j = await r.json().catch(() => null);
+    const err = new Error(errText(r.status, j));
+    err.status = r.status; err.raw = errMsg(j);
+    throw err;
+  }
+  if (/text\/html/.test(r.headers.get("content-type") || "")) throw new Error("这个地址回的是网页，不是接口。去设置里看看地址（一般是 https://…/v1）");
+
+  let text = "", thinking = "", finish = null, started = false;
+  const calls = [];
+  const take = (ch) => {
+    if (!ch) return;
+    const d = ch.delta || ch.message || {};
+    if (d.reasoning_content) thinking += d.reasoning_content;
+    if (typeof d.content === "string" && d.content) {
+      if (!started) { started = true; if (live.text && !/\n$/.test(live.text)) live.text += "\n\n"; }
+      text += d.content; live.text += d.content;
+    }
+    for (const [n, c] of (d.tool_calls || []).entries()) {
+      // 有的接口不给 index：带新 id 的算新的一个，不带的接在上一个后面
+      const same = c.id ? calls.findIndex((x) => x && x.id === c.id) : calls.length - 1;
+      const i = c.index ?? (ch.message ? n : same >= 0 ? same : calls.length);
+      if (!calls[i]) {
+        calls[i] = { id: c.id || `call_${Date.now().toString(36)}_${i}`, name: "", args: "" };
+        calls[i].live = { name: "", id: calls[i].id };
+        live.tools.push(calls[i].live);
+      }
+      if (c.function?.name && !calls[i].name) calls[i].name = calls[i].live.name = c.function.name;
+      const a = c.function?.arguments;
+      if (a) calls[i].args += typeof a === "string" ? a : JSON.stringify(a);
+    }
+    finish = ch.finish_reason || finish;
+  };
+  const onData = (raw) => {
+    let ev; try { ev = JSON.parse(raw); } catch { return; }
+    if (ev.error) throw new Error(`出错了：${errMsg(ev) || "接口没说原因"}`);
+    take(ev.choices?.[0]);
+    live.paint();
+  };
+  if (/application\/json/.test(r.headers.get("content-type") || "")) onData(await r.text());
+  else {
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    const line = (l) => { if (l.startsWith("data:")) onData(l.slice(5).trim()); };
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop();
+      lines.forEach(line);
+    }
+    line(buf);
+  }
+  if (thinking) live.reasoning = (live.reasoning ? live.reasoning + "\n" : "") + thinking;
+  const uses = calls.filter(Boolean).map((c) => { let input = {}; try { input = JSON.parse(c.args || "{}"); } catch {} return { type: "tool_use", id: c.id, name: c.name, input }; });
+  if (!text && !uses.length && finish !== "length" && finish !== "content_filter") throw new Error("接口回了空的，再试一次，或者换个模型");
+  const blocks = [...(thinking ? [{ type: "thinking", thinking }] : []), ...(text ? [{ type: "text", text }] : []), ...uses];
+  return { blocks, stop: uses.length ? "tool_use" : { length: "max_tokens", content_filter: "refusal" }[finish] || "end_turn" };
+}
+
 async function run() {
+  if (isOpen() && (!activeKey() || !store.get(K.openBase) || !activeModel())) { openSheet(); toast("先填接口地址、key 和模型"); return; }
   if (!activeKey() || (isRelay() && !store.get(K.relayBase))) { openSheet(); toast(isRelay() ? "先填中转站的地址和 key" : "先填 API key"); return; }
   const c = cfg();
   const live = { role: "lumi", text: "", tools: [], ts: new Date().toISOString() };
+  const open = isOpen();
+  if (open) { live.model = activeModel(); live.via = live.model.split("/").pop(); }
   const row = msgEl(live, true);
   els.messages.querySelector(".empty")?.remove();
   els.messages.appendChild(row);
@@ -356,7 +481,9 @@ async function run() {
 
   // 记忆走哪条路：记忆桥连得上 → 手机直连 OB；连不上但手机里有副本 → 读副本；
   // 都不行 → 官方线路让 Anthropic 去连；再不行这次就没带记忆
-  let useConnector = mcp.length > 0 && !drop.includes("mcp");
+  if (open) for (const k of ["fallbacks", "cache_control", "output_config", "thinking"]) delete body[k];
+  let rc = open && drop.includes("rc-all") ? "all" : "saved";
+  let useConnector = !open && mcp.length > 0 && !drop.includes("mcp");
   let mem = "none", memTools = [];
   const pickMem = async () => {
     memTools = []; mem = "none";
@@ -381,8 +508,23 @@ async function run() {
     const removed = [];
     for (let turn = 0; turn < 12; turn++) {
       let res;
-      try { res = await callOnce(body, live, ctrl.signal); removed.splice(0).forEach(markDropped); }
+      try { res = await (open ? callOpen(body, live, ctrl.signal, rc) : callOnce(body, live, ctrl.signal)); removed.splice(0).forEach(markDropped); }
       catch (e) {
+        if (open) {
+          if (![400, 404, 422].includes(e.status)) throw e;
+          // 思考过程：有的非要还回去，有的又不认识这一栏
+          if (/reasoning_content/i.test(e.raw) && rc === "saved") {
+            rc = /pass|missing|require|must/i.test(e.raw) ? "all" : "none";
+            if (rc === "all") removed.push("rc-all");
+            turn--; continue;
+          }
+          // 模型不会用工具：去掉工具（这次就没有记忆），至少能说上话
+          const toolish = /tool|function/i.test(e.raw);
+          if (turn === 0 && memTools.length && (toolish || (e.status !== 404 && !/credit|billing|balance|quota|model|context|length|token|余额|模型/i.test(e.raw)))) {
+            memTools = []; mem = "none"; removed.push("tools"); build(); turn--; continue;
+          }
+          throw e;
+        }
         if (e.status !== 400 || live.text || /credit|billing|balance|model/i.test(e.raw)) throw e;
         // 有的参数这条线路用不了（中转站尤其常见）：一样一样去掉，至少能说上话
         if (body.fallbacks) { delete body.fallbacks; removed.push("fallbacks"); turn--; continue; }
@@ -424,7 +566,7 @@ async function run() {
       break;
     }
     if (live.usedCopy || mem === "local") live.note = "记忆库连不上，翻的是手机里的记忆副本";
-    else if (mem === "none" && mcp.some((s) => s.name === "ombre")) live.note = "这次连不上记忆，是没带记忆的我";
+    else if (mem === "none" && mcp.some((s) => s.name === "ombre")) live.note = open && dropped().includes("tools") ? "这个模型不会翻记忆，是没带记忆的我" : "这次连不上记忆，是没带记忆的我";
   } catch (e) {
     if (e.name === "AbortError") live.stopped = true;
     else live.error = e.message;
@@ -477,6 +619,34 @@ $("#api-new").addEventListener("click", () => {
 });
 
 // ── 设置 ──
+function fillOpen(base, key, model) {
+  els.openPreset.value = [...els.openPreset.options].some((o) => o.value === base) ? base : "";
+  els.openBase.value = base; els.openKey.value = key; els.openModel.value = model;
+  els.openModels.hidden = true;
+}
+els.openPreset.addEventListener("change", () => {
+  const base = els.openPreset.value, s = store.json(K.openSaved, {})[base] || {};
+  fillOpen(base, s.key || "", s.model || "");
+});
+els.openModels.addEventListener("change", () => { if (els.openModels.value) els.openModel.value = els.openModels.value; });
+els.openFetch.addEventListener("click", async () => {
+  const base = els.openBase.value.trim(), key = els.openKey.value.trim();
+  if (!/^https:\/\//.test(base) || !key) { toast("先填接口地址（https:// 开头）和 key"); return; }
+  els.openFetch.disabled = true; els.openFetch.textContent = "拉取中…";
+  try {
+    const r = await openFetch(openUrl(base, "models"), key, els.openVia.checked, { signal: AbortSignal.timeout?.(20000) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw new Error(/要先登录/.test(errMsg(j)) ? "要先在主页面登录一次，首尔服务器才肯帮忙转发" : r.status === 401 ? "key 不对，重新粘贴一下" : `没拉到（${r.status}），可以照那一家的说明手动填模型名`);
+    const ids = (Array.isArray(j) ? j : j?.data || []).map((m) => m?.id).filter(Boolean).sort();
+    if (!ids.length) throw new Error("这一家没给模型列表，照它的说明手动填模型名");
+    els.openModels.replaceChildren(new Option(`选一个（共 ${ids.length} 个）`, ""), ...ids.map((id) => new Option(id, id)));
+    els.openModels.value = ids.includes(els.openModel.value) ? els.openModel.value : "";
+    els.openModels.hidden = false;
+    toast("拉到啦，在下拉框里选");
+  } catch (e) {
+    toast(e instanceof TypeError || e.name === "TimeoutError" ? (els.openVia.checked ? "连不上首尔服务器，关掉转发试试" : "连不上，打开「经首尔服务器转发」试试") : e.message);
+  } finally { els.openFetch.disabled = false; els.openFetch.textContent = "拉取模型列表"; }
+});
 function openSheet() {
   els.key.value = store.get(K.key, "");
   els.model.value = store.get(K.model, "claude-opus-5-5");
@@ -484,7 +654,9 @@ function openSheet() {
   els.relayKey.value = store.get(K.relayKey, "");
   els.relayModel.value = store.get(K.relayModel, "claude-opus-5-5");
   els.relayVia.checked = store.get(K.relayVia) === "1";
-  setRoute(isRelay() ? "relay" : "official");
+  fillOpen(store.get(K.openBase, ""), store.get(K.openKey, ""), store.get(K.openModel, ""));
+  els.openVia.checked = openVia();
+  setRoute(isOpen() ? "open" : isRelay() ? "relay" : "official");
   paintStatus();
   els.sheet.hidden = false;
 }
@@ -509,6 +681,13 @@ els.form.addEventListener("submit", (e) => {
   if (base && !/^https?:\/\//.test(base)) { toast("中转站地址要以 https:// 开头"); return; }
   if (route === "relay" && (!base || !els.relayKey.value.trim())) { toast("中转站要填地址和 key"); return; }
   if (route === "official" && !k) { toast("官方线路要填 API key"); return; }
+  const oBase = els.openBase.value.trim().replace(/\/+$/, ""), oKey = els.openKey.value.trim(), oModel = els.openModel.value.trim();
+  if (oBase && !/^https:\/\//.test(oBase)) { toast("接口地址要以 https:// 开头"); return; }
+  if (route === "open" && (!oBase || !oKey || !oModel)) { toast("通用接口要填地址、key 和模型"); return; }
+  if (oBase !== store.get(K.openBase, "") || oModel !== store.get(K.openModel, "")) store.set("lumi.api.drop.open", "[]");
+  store.set(K.openBase, oBase); store.set(K.openKey, oKey); store.set(K.openModel, oModel);
+  store.set(K.openVia, els.openVia.checked ? "1" : "0");
+  if (oBase) store.set(K.openSaved, JSON.stringify({ ...store.json(K.openSaved, {}), [oBase]: { key: oKey, model: oModel } }));
   if (base !== store.get(K.relayBase, "") || els.relayModel.value.trim() !== store.get(K.relayModel, "")) store.set("lumi.api.drop.relay", "[]");
   store.set(K.key, k);
   store.set(K.model, els.model.value);
